@@ -10,15 +10,17 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
+#include <windows.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/samplefmt.h>
 #include <libavutil/timestamp.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 
-#define cellheight 20 // 12 ?
-#define cellwidth 10 // 12 ?
-// #define cellfont 12
+#define cellheight 120
+#define cellwidth 30
+
 
 AVFormatContext *fmt_ctx = NULL;
 AVCodecContext *video_dec_ctx = NULL;
@@ -34,6 +36,11 @@ int width, height, stream_idx;
 
 int main(int argc, char **argv)
 {
+    // get terminal window info to make the video scale with the terminal size
+    CONSOLE_SCREEN_BUFFER_INFO csbi;
+    GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi);
+    int terminal_width = csbi.srWindow.Right - csbi.srWindow.Left - 1;
+    int terminal_height = csbi.srWindow.Bottom - csbi.srWindow.Top - 1;
     int res = 0;
     if (argc < 2)
     {
@@ -85,12 +92,11 @@ int main(int argc, char **argv)
         printf("couldn't allocate packet\n");
         return 7;
     }
-    printf("pkt -> stream_index = %d\n", pkt -> stream_index);
-    printf("video_stream_idx = %d\n", video_stream_idx);
     int c = 0;
-    int twidth = width / cellwidth;
-    int theight = height / cellheight;
+    int twidth = terminal_width;
+    int theight = theight > terminal_height? terminal_height:twidth * height / width / 2;
     char map[14] = {'.', ',', ':', ';', '-', '=', '+', 'x', 'X', '8', '0', 'S', '#', '@'};
+    double fps = av_q2d(av_guess_frame_rate(fmt_ctx, st, NULL));
     while (res = av_read_frame(fmt_ctx, pkt) >= 0)
     {
         if (pkt -> stream_index == video_stream_idx)
@@ -127,16 +133,15 @@ int main(int argc, char **argv)
                                 count++;
                             }
                         }
-                        //printf("count = %d\n", count);
                         sum = sum / count;
                         row[j] = map[(sum * 13 + 127) / 255];
                     }
                     row[twidth] = '\n';
                     row[twidth + 1] = '\0';
-                    printf("%s\n", row);
                     fputs(row, stdout);
                 }
-                break;
+                usleep(1000000.0/fps);
+                system("cls"); // clears the terminal to render the next frame
             }
         }
     }
