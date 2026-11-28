@@ -1,12 +1,4 @@
-/*
-    helpful references :
-    https://ffmpeg.org/doxygen/trunk/examples.html (start with this)
-    https://ffmpeg.org/doxygen/trunk/group__lavc__decoding.html
-    https://ffmpeg.org/doxygen/trunk/group__lavf__decoding.html
-    https://dranger.com/ffmpeg/tutorial01.html
-    demux_decode.c
-    default terminal font size is 12
- */
+// change to grid based system that get modified each frame
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -160,13 +152,15 @@ int main(int argc, char **argv)
                     QueryPerformanceCounter(&now);
                     elapsed = (((double)now.QuadPart - (double) loop_start.QuadPart) * 1000000.0 / freq.QuadPart);
                 }
-                system("cls"); // clears the terminal to render the next frame
+                printf("\033[H"); // "\033[H" means position the cursor at terminal location 1,1
+                                  // replaces system("cls") tp fix flickering
             }
         }
     }
-    av_packet_free(pkt);
-    av_frame_free(frame);
-    avcodec_free_context(video_dec_ctx);
-    avformat_close_input(fmt_ctx);
-    avformat_free_context(fmt_ctx);
+    getchar();
+    system("cls");
+    av_packet_free(&pkt);
+    av_frame_free(&frame);
+    avcodec_free_context(&video_dec_ctx);
+    avformat_close_input(&fmt_ctx);
 }
