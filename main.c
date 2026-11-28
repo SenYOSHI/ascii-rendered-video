@@ -17,10 +17,11 @@
 #include <libavutil/timestamp.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <windows.h>
 
 #define cellheight 120
 #define cellwidth 30
-
+#define nanoseconds 1000000
 
 AVFormatContext *fmt_ctx = NULL;
 AVCodecContext *video_dec_ctx = NULL;
@@ -28,20 +29,19 @@ const AVCodec *dec = NULL;
 AVStream *st = NULL;
 AVFrame *frame = NULL;
 AVPacket *pkt = NULL;
+CONSOLE_SCREEN_BUFFER_INFO csbi;
 enum AVPixelFormat pix_fmt;
 enum AVMediaType type;
 int video_stream_idx = -1;
 int width, height, stream_idx;
-
+LARGE_INTEGER freq, now, loop_start; // frequency for measuring frametime
 
 int main(int argc, char **argv)
 {
     // get terminal window info to make the video scale with the terminal size
-    CONSOLE_SCREEN_BUFFER_INFO csbi;
-    GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi);
-    int terminal_width = csbi.srWindow.Right - csbi.srWindow.Left - 1;
-    int terminal_height = csbi.srWindow.Bottom - csbi.srWindow.Top - 1;
+    system("cls");
     int res = 0;
+    QueryPerformanceFrequency(&freq);
     if (argc < 2)
     {
         printf("give a video to play\n");
@@ -92,11 +92,20 @@ int main(int argc, char **argv)
         printf("couldn't allocate packet\n");
         return 7;
     }
-    int c = 0;
-    int twidth = terminal_width;
-    int theight = theight > terminal_height? terminal_height:twidth * height / width / 2;
     char map[14] = {'.', ',', ':', ';', '-', '=', '+', 'x', 'X', '8', '0', 'S', '#', '@'};
+    GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi);
+    int terminal_width = csbi.srWindow.Right - csbi.srWindow.Left - 1;
+    int terminal_height = csbi.srWindow.Bottom - csbi.srWindow.Top - 1;
+    int twidth = terminal_width;
+    int theight = theight > terminal_height? 
+                            terminal_height:twidth * height / width / 2;
     double fps = av_q2d(av_guess_frame_rate(fmt_ctx, st, NULL));
+    double frametime = nanoseconds / fps;
+    char framebuf[(theight * (twidth + 1)) + 1];
+    // first +1 is for '\n'
+    // second +1 is for '\0'
+    long framecount = 0;
+    QueryPerformanceCounter(&loop_start);
     while (res = av_read_frame(fmt_ctx, pkt) >= 0)
     {
         if (pkt -> stream_index == video_stream_idx)
@@ -105,20 +114,18 @@ int main(int argc, char **argv)
             // ascii rendering inside this if statement
             if (avcodec_receive_frame(video_dec_ctx, frame) >= 0)
             {
-                int linesize = frame -> linesize[0];
-                // brightness values of a frame (per pixel)
+                framecount++;
+                int linesize = frame -> linesize[0]; 
                 for (int i = 0; i < theight; i++)
                 {
                     int x0 = i * height / theight;
                     int x1 = (i + 1) * height / theight;
-                    char row[twidth + 2];
                     for (int j = 0; j < twidth; j++)
                     {
                         int y0 = j  * width / twidth;
                         int y1 = (j + 1) * width / twidth;
                         long sum = 0;
                         int count = 0;
-                        //printf("makes it here\n");
                         for (int x = x0; x < x1; x++)
                         {
                             for (int y = y0; y < y1; y++)
@@ -134,16 +141,32 @@ int main(int argc, char **argv)
                             }
                         }
                         sum = sum / count;
-                        row[j] = map[(sum * 13 + 127) / 255];
+                        framebuf[i * (twidth + 1) + j] = map[(sum * 13 + 127) / 255];
                     }
-                    row[twidth] = '\n';
-                    row[twidth + 1] = '\0';
-                    fputs(row, stdout);
+                    framebuf[i * (twidth + 1) + twidth] = '\n';
                 }
-                usleep(1000000.0/fps);
+                framebuf[theight * (twidth + 1)] = '\0';
+                fputs(framebuf, stdout);
+                double target = framecount * frametime;
+                QueryPerformanceCounter(&now);
+                double elapsed = (((double)now.QuadPart - (double) loop_start.QuadPart) * 1000000.0 / freq.QuadPart);
+                double remaining = target - elapsed;
+                if (remaining > 2)
+                {
+                    usleep(remaining - 1);
+                }
+                while (elapsed < target)
+                {
+                    QueryPerformanceCounter(&now);
+                    elapsed = (((double)now.QuadPart - (double) loop_start.QuadPart) * 1000000.0 / freq.QuadPart);
+                }
                 system("cls"); // clears the terminal to render the next frame
             }
         }
     }
-    av_packet_unref(pkt);
+    av_packet_free(pkt);
+    av_frame_free(frame);
+    avcodec_free_context(video_dec_ctx);
+    avformat_close_input(fmt_ctx);
+    avformat_free_context(fmt_ctx);
 }
