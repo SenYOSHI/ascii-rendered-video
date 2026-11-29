@@ -4,12 +4,12 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <windows.h>
+#include <conio.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/samplefmt.h>
 #include <libavutil/timestamp.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
-#include <windows.h>
 
 #define cellheight 120
 #define cellwidth 30
@@ -26,11 +26,13 @@ enum AVPixelFormat pix_fmt;
 enum AVMediaType type;
 int video_stream_idx = -1;
 int width, height, stream_idx;
-LARGE_INTEGER freq, now, loop_start; // frequency for measuring frametime
+LARGE_INTEGER freq, now, loop_start, pause_start, pause_end, pause_duration; // frequency for measuring frametime
+
+void draw_ui(int theight);
 
 int main(int argc, char **argv)
 {
-    // get terminal window info to make the video scale with the terminal size
+    
     system("cls");
     int res = 0;
     QueryPerformanceFrequency(&freq);
@@ -85,14 +87,17 @@ int main(int argc, char **argv)
         return 7;
     }
     char map[14] = {'.', ',', ':', ';', '-', '=', '+', 'x', 'X', '8', '0', 'S', '#', '@'};
-    GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi);
+    GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi); // get terminal window info to make the video scale with the terminal size
     int terminal_width = csbi.srWindow.Right - csbi.srWindow.Left - 1;
-    int terminal_height = csbi.srWindow.Bottom - csbi.srWindow.Top - 1;
+    int terminal_height = csbi.srWindow.Bottom - csbi.srWindow.Top - 2;
     int twidth = terminal_width;
+    uint8_t pausestate = 0;
     int theight = theight > terminal_height? 
-                            terminal_height:twidth * height / width / 2;
+                            terminal_height:(twidth * height / width / 2);
+    draw_ui(theight); // draw ui needs theight that's why we add it here
     double fps = av_q2d(av_guess_frame_rate(fmt_ctx, st, NULL));
     double frametime = nanoseconds / fps;
+    //double pause_duration;
     char framebuf[(theight * (twidth + 1)) + 1];
     // first +1 is for '\n'
     // second +1 is for '\0'
@@ -100,12 +105,35 @@ int main(int argc, char **argv)
     QueryPerformanceCounter(&loop_start);
     while (res = av_read_frame(fmt_ctx, pkt) >= 0)
     {
+        if (_kbhit())
+            {
+                int c = _getch();
+                if (c == 'p')
+                {
+                    pausestate = 1;
+                }
+            }
         if (pkt -> stream_index == video_stream_idx)
         {
             avcodec_send_packet(video_dec_ctx, pkt);
             // ascii rendering inside this if statement
             if (avcodec_receive_frame(video_dec_ctx, frame) >= 0)
             {
+                if (pausestate) QueryPerformanceCounter(&pause_start);
+                while (pausestate)
+                {
+                    if (_kbhit())
+                    {
+                        int c = _getch();
+                        if (c == 'p')
+                        {
+                            QueryPerformanceCounter(&pause_end);
+                            pause_duration.QuadPart = pause_end.QuadPart - pause_start.QuadPart;
+                            loop_start.QuadPart += pause_duration.QuadPart; // for frame timing
+                            pausestate = 0;
+                        }
+                    }
+                }
                 framecount++;
                 int linesize = frame -> linesize[0]; 
                 for (int i = 0; i < theight; i++)
@@ -141,7 +169,7 @@ int main(int argc, char **argv)
                 fputs(framebuf, stdout);
                 double target = framecount * frametime;
                 QueryPerformanceCounter(&now);
-                double elapsed = (((double)now.QuadPart - (double) loop_start.QuadPart) * 1000000.0 / freq.QuadPart);
+                double elapsed = (((double)now.QuadPart - (double)loop_start.QuadPart) * 1000000.0 / freq.QuadPart);
                 double remaining = target - elapsed;
                 if (remaining > 2)
                 {
@@ -157,10 +185,20 @@ int main(int argc, char **argv)
             }
         }
     }
+
     getchar();
     system("cls");
     av_packet_free(&pkt);
     av_frame_free(&frame);
     avcodec_free_context(&video_dec_ctx);
     avformat_close_input(&fmt_ctx);
+}
+
+void draw_ui(int theight)
+{
+    for (int i = 0; i < theight; i++)
+    {
+        printf("\n");
+    }
+    printf("p - play");
 }
